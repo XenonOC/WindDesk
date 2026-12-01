@@ -4,13 +4,57 @@ local computer=require('computer')
 local filesystem=require('filesystem')
 local function check(v,e) if not v then error(e or 'Operation failed',0) end; return v end
 local function help()
-  print('WindDesk network setup')
-  print('setup.lua')
-  print('setup.lua --native DISK_ADDRESS')
-  print('setup.lua OWNER/REPO [REF]')
-  print('setup.lua OWNER/REPO [REF] --native DISK_ADDRESS')
-  print('Default: XenonOC/WindDesk @ main; use a commit SHA for a pinned release.')
-  print('Native mode requires a separate writable disk without init.lua.')
+  print('WindDesk Setup: setup.lua [OWNER/REPO [REF]] [--yes] [--purge-openos]')
+  print('Default: XenonOC/WindDesk @ main; replaces boot disk OS.')
+  print('Old system directories are moved to /WindDesk.recovery.')
+  print('--purge-openos permanently removes the recovery after commit.')
+end
+local ui={}
+local function initUI()
+  local address=component.list('gpu')()
+  if not address then return end
+  local gpu=component.proxy(address)
+  if not gpu.getScreen() then return end
+  local w,h=gpu.getResolution()
+  if w<40 or h<16 then return end
+  local bg, bp=gpu.getBackground(); local fg,fp=gpu.getForeground()
+  ui.restore=function() gpu.setBackground(bg,bp); gpu.setForeground(fg,fp) end
+  local blue=gpu.getDepth()>1 and 0x00429B or 0x000000
+  local light=gpu.getDepth()>1 and 0xA9D3FF or 0xFFFFFF
+  local function put(x,y,t,c) gpu.setForeground(c or 0xFFFFFF); gpu.set(x,y,t:sub(1,w-x+1)) end
+  local function center(y,t,c) put(math.max(1,math.floor((w-#t)/2)+1),y,t,c) end
+  local top=math.max(2,math.floor(h/2)-6)
+  local bw=math.min(w-8,54); local bx=math.floor((w-bw)/2)+1
+  ui.draw=function(title,detail,progress,foot)
+    gpu.setBackground(blue); gpu.setForeground(0xFFFFFF); gpu.fill(1,1,w,h,' ')
+    local x=math.floor(w/2)-2
+    gpu.fill(x,top,2,1,'█'); gpu.fill(x+3,top,2,1,'█'); gpu.fill(x,top+1,2,1,'█'); gpu.fill(x+3,top+1,2,1,'█')
+    center(top+3,'WindDesk Setup'); center(top+5,title); center(top+7,detail or '',light)
+    if progress then
+      local n=math.max(0,math.min(bw,math.floor(bw*progress)))
+      gpu.setBackground(light); gpu.fill(bx,top+9,bw,1,' ')
+      gpu.setBackground(0xFFFFFF); if n>0 then gpu.fill(bx,top+9,n,1,' ') end
+      gpu.setBackground(blue); center(top+10,string.format('%d%%',math.floor(progress*100)))
+    end
+    center(h-1,foot or 'Please keep your computer powered on.',light)
+  end
+end
+local function show(title,detail,progress,foot)
+  if ui.draw then
+    local ok=pcall(ui.draw,title,detail,progress,foot)
+    if ok then return end
+    if ui.restore then pcall(ui.restore) end
+    ui.draw=nil
+  end
+  print(title..' - '..(detail or '')..(progress and string.format(' (%d%%)',math.floor(progress*100)) or ''))
+  if foot then print(foot) end
+end
+local function confirm(purge)
+  show('Install WindDesk','Replace OpenOS on the boot disk',nil,purge and 'ENTER: erase old system | ESC: cancel' or 'ENTER: install | ESC: cancel')
+  while true do
+    local event,_,_,key=computer.pullSignal()
+    if event=='key_down' then if key==28 then return true elseif key==1 then return false end end
+  end
 end
 local function sum(a,b,s)
   for i=1,#s do a=(a+s:byte(i))%65521; b=(b+a)%65521 end
@@ -102,25 +146,42 @@ local function move(d,a,b)
   check(not d.exists(b),'Destination already exists: '..b)
   check(d.rename(a,b),'Cannot rename '..a..' to '..b)
 end
+local recovery='/WindDesk.recovery'
+local function removeTree(d,path)
+  if d.isDirectory(path) then
+    local items=check(d.list(path),'Cannot list '..path)
+    local names={}
+    local function add(n)
+      n=n:gsub('/$',''); check(n~='' and n~='.' and n~='..' and not n:find('/',1,true),'Invalid directory entry')
+      names[#names+1]=n
+    end
+    if type(items)=='table' then for _,n in ipairs(items) do add(n) end else for n in items do add(n) end end
+    for _,n in ipairs(names) do removeTree(d,path..'/'..n); computer.pullSignal(0) end
+  end
+  check(d.remove(path),'Cannot remove '..path)
+end
 local function main()
   if args[1]=='--help' then help(); return end
-  local repo='XenonOC/WindDesk'; local ref='main'; local i=1
-  if args[i] and args[i]~='--native' then repo=args[i]; i=i+1 end
-  check(repo:match('^[%w_.%-]+/[%w_.%-]+$') and not repo:find('..',1,true),'Use OWNER/REPO')
-  if args[i] and args[i]~='--native' then ref=args[i]; i=i+1 end
-  check(ref:match('^[%w_.%-]+$') and not ref:find('..',1,true),'Use a simple branch, tag or commit SHA')
-  local native=args[i]=='--native'; local address
-  if native then address=check(args[i+1],'Specify the full filesystem component address'); i=i+2 end
-  check(not args[i],'Unknown argument: '..tostring(args[i]))
-  local root=check(filesystem.get('/'),'No root filesystem')
-  local d=root
-  if native then
-    check(component.type(address)=='filesystem','Not a filesystem component')
-    check(address~=root.address and address~=computer.getBootAddress() and address~=computer.tmpAddress(),'Native installation requires a separate persistent disk')
-    d=component.proxy(address)
-    check(not d.exists('/init.lua'),'Native disk already contains init.lua; use a fresh disk')
-    check(not d.exists(live),'Native disk already contains WindDesk; use a fresh disk')
+  local repo,ref='XenonOC/WindDesk','main'
+  local yes,purge=false,false
+  local positional={}
+  for _,v in ipairs(args) do
+    if v=='--yes' then yes=true elseif v=='--purge-openos' then purge=true
+    elseif v:sub(1,2)=='--' then error('Unknown option: '..v,0)
+    else positional[#positional+1]=v end
   end
+  check(#positional<=2,'Too many arguments')
+  repo=positional[1] or repo; ref=positional[2] or ref
+  check(repo:match('^[%w_.%-]+/[%w_.%-]+$') and not repo:find('..',1,true),'Use OWNER/REPO')
+  check(ref:match('^[%w_.%-]+$') and not ref:find('..',1,true),'Use a simple branch, tag or commit SHA')
+  local address=check(computer.getBootAddress(),'No boot filesystem')
+  local d=check(component.proxy(address),'Boot filesystem unavailable')
+  local root=check(filesystem.get('/'),'No root filesystem')
+  check(root.address==address and address~=computer.tmpAddress(),'OpenOS root must be the persistent boot disk')
+  check(d.exists('/init.lua') and not d.isDirectory('/init.lua'),'Missing boot loader')
+  check(not d.exists(recovery),'Recovery already exists: '..recovery)
+  pcall(initUI)
+  if not yes and not confirm(purge) then if ui.restore then pcall(ui.restore) end; print('Setup cancelled'); return false end
   check(not d.isReadOnly(),'Target disk is read-only')
   check(not d.exists(stage),'Previous installation stage exists. Inspect '..stage..' before retrying.')
   check(not d.exists(backup),'Previous backup exists. Preserve or move '..backup..' before retrying.')
@@ -128,20 +189,19 @@ local function main()
   local card=component.proxy(addr)
   if card.isHttpEnabled then check(card.isHttpEnabled(),'HTTP disabled by server') end
   local base='https://raw.githubusercontent.com/'..repo..'/'..ref..'/'
-  print('Repository: '..repo..' @ '..ref)
-  print('Target disk: '..tostring(d.address))
+  show('Preparing installation','Downloading manifest',0)
   local chunks={}
   fetch(card,base..'manifest.txt',65536,function(s) chunks[#chunks+1]=s end)
   local entries,total=parse(table.concat(chunks)); chunks=nil
   local free=d.spaceTotal()-d.spaceUsed()
   check(free>=total+16384,'Not enough free disk space for staging ('..(total+16384)..' bytes recommended)')
-  print('Files: '..#entries..'; bytes: '..total)
+  show('Preparing installation',#entries..' files to install',0.03)
   mkdir(d,stage)
   for index,entry in ipairs(entries) do
-    if native or entry.path~='init.lua' then
+    do
       local path=stage..'/'..entry.path
       mkdir(d,path:match('^(.*)/[^/]+$'))
-      print(string.format('[%d/%d] %s',index,#entries,entry.path))
+      show('Installing WindDesk',string.format('File %d of %d',index,#entries),0.05+0.85*(index-1)/#entries)
       local result=withFile(d,path,'w',function(f)
         return fetch(card,base..entry.path,entry.size,function(s) check(d.write(f,s),'Disk write failed: '..path) end)
       end)
@@ -149,26 +209,47 @@ local function main()
       verify(d,path,entry)
     end
   end
-  local had=d.exists(live)
-  if had then check(d.isDirectory(live),'Existing WindDesk is not a directory'); move(d,live,backup) end
-  local ok,e=pcall(move,d,stage..'/WindDesk',live)
-  if not ok then
-    if had then local recovered,why=pcall(move,d,backup,live); if not recovered then error(tostring(e)..'; restore failed: '..tostring(why)..'; backup retained at '..backup,0) end end
-    error(e,0)
+  show('Finalizing installation','Preparing boot and recovery',0.92)
+  mkdir(d,recovery)
+  local journal={}
+  local function change(a,b)
+    move(d,a,b); journal[#journal+1]={a,b}
   end
-  if native then
-    local bootOK,why=pcall(move,d,stage..'/init.lua','/init.lua')
-    if not bootOK then
-      local restored,err=pcall(move,d,live,stage..'/WindDesk')
-      error(tostring(why)..(restored and '; staged files retained' or '; recovery failed: '..tostring(err)),0)
+  local ok,e=pcall(function()
+    if d.exists(live) then change(live,recovery..'/WindDesk') end
+    change(stage..'/WindDesk',live)
+    change('/init.lua',recovery..'/init.lua')
+    change(stage..'/init.lua','/init.lua')
+    for _,path in ipairs({'/bin','/lib','/boot','/etc','/usr','/sbin','/autorun.lua'}) do
+      if d.exists(path) then change(path,recovery..path) end
     end
+  end)
+  if not ok then
+    local errors={}
+    for j=#journal,1,-1 do
+      local pair=journal[j]; local restored,why=pcall(move,d,pair[2],pair[1])
+      if not restored then errors[#errors+1]=tostring(why) end
+    end
+    if #errors==0 then pcall(d.remove,recovery) end
+    error(tostring(e)..(#errors>0 and '; rollback incomplete: '..table.concat(errors,'; ') or '; previous system restored'),0)
   end
-  local clean,removed=pcall(d.remove,stage)
-  if not clean or not removed then print('Warning: empty stage may remain at '..stage) end
-  print('Installation complete. WindDeskData was not modified.')
-  if had then print('Previous version retained at '..backup) end
-  if native then print('Boot the target disk using the standard Lua BIOS; boot address not changed.') else print('Run: /WindDesk/openos.lua') end
+  pcall(d.remove,stage)
+  local warning
+  if purge then
+    show('Cleaning up','Removing previous system files',0.97)
+    local cleaned,why=pcall(removeTree,d,recovery)
+    if not cleaned then warning=tostring(why) end
+  end
+  show('Installation complete',warning and 'Some recovery files remain' or 'Restarting into WindDesk',1,'Restarting automatically...')
+  computer.pullSignal(0.8)
+  computer.shutdown(true)
+  return true
 end
-local ok,err=pcall(main)
-if not ok then io.stderr:write('Installation failed: '..tostring(err)..'\n'); io.stderr:write('Inspect staging/backup directories on the target disk before retrying.\n'); return nil,err end
-return true
+local ok,result=pcall(main)
+if not ok then
+  show('Installation failed',tostring(result):sub(1,100),nil,'Inspect staging and recovery before retrying.')
+  if ui.restore then pcall(ui.restore) end
+  io.stderr:write('Installation failed: '..tostring(result)..'\n')
+  return nil,result
+end
+return result
