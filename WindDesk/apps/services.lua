@@ -1,0 +1,3 @@
+local L=require('core.listview'); local S=require('core.services'); local M={id='services',title='Services',icon='[V]',w=66,h=19,minw=36,minh=11}
+function M.create(os,w) return L.new(os,w,{title='Services',header='Cooperative system tasks',rows=function() local out={}; for _,d in ipairs(os.services or {}) do out[#out+1]={id=d.id,label=d.name..' | '..d.status..' | '..d.interval..'s'} end; return out end,actions={{'Toggle',function(a,r) if r then os:commit(function(reg) return reg:set(S.key,r.id,'REG_BOOL',not reg:get(S.key,r.id,r.id=='memory')) end); a:refresh() end end},{'Refresh',function(a) S.sync(os); a:refresh() end}}}) end
+return M

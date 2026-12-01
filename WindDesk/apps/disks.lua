@@ -1,0 +1,3 @@
+local L=require('core.listview'); local M={id='disks',title='Disk Usage',icon='[D]',w=64,h=20,minw=34,minh=11}
+function M.create(os,w) return L.new(os,w,{title='Disk Usage',header='Mounted filesystem capacity',rows=function() local out={}; if not os.hw.disks then return {{label='Disk statistics unavailable'}} end; for _,d in ipairs(os.hw.disks()) do out[#out+1]={path=d.path,label=d.path..'  '..string.format('%.1f / %.1f KiB',d.used/1024,d.total/1024)} end; return out end,actions={{'Browse',function(a,r) if r and r.path then os:open('files',{path=r.path}) end end},{'Refresh',function(a) a:refresh() end}}}) end
+return M

@@ -1,0 +1,1 @@
+return require('sdk.init')

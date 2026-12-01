@@ -1,0 +1,3 @@
+local L=require('core.listview'); local P=require('core.path'); local M={id='properties',title='Properties',icon='[i]',w=56,h=17,minw=32,minh=11}
+function M.create(os,w,arg) local p=arg and arg.path or '/WindDeskData'; local fs=os.hw.fs; return L.new(os,w,{title='Properties',header=P.name(p),rows=function() local dir=fs.isDirectory and fs.isDirectory(p); local size=not dir and fs.size and fs.size(p); return {{label='Path: '..p},{label='Exists: '..tostring(fs.exists(p))},{label='Type: '..(dir and 'Directory' or 'File')},{label='Bytes: '..tostring(size or 'n/a')},{label='User writable: '..tostring(P.user(p))}} end,actions={{'Open',function() os:openPath(p) end},{'Folder',function() os:open('files',{path=P.parent(p)}) end}}}) end
+return M

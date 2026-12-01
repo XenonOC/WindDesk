@@ -1,0 +1,3 @@
+local L=require('core.listview'); local M={id='events',title='Event Viewer',icon='[E]',w=64,h=19,minw=34,minh=11}
+function M.create(os,w) return L.new(os,w,{title='Event Viewer',header='Recent errors and notifications (session)',rows=function() local out={}; for i=#os.eventLog,1,-1 do local e=os.eventLog[i]; out[#out+1]={label=string.format('%7.1fs  %s',e.time,e.text)} end; return out end,actions={{'Refresh',function(a) a:refresh() end},{'Export',function(a) local out={}; for _,e in ipairs(os.eventLog) do out[#out+1]=string.format('%.1f %s',e.time,e.text) end; a:message(os.hw.fs.write('/WindDeskData/Files/session.log',table.concat(out,'\n'))) end}}}) end
+return M

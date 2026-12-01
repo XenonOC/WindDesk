@@ -1,0 +1,3 @@
+local L=require('core.listview'); local M={id='devices',title='Device Manager',icon='[D]',w=72,h=22,minw=36,minh=11}
+function M.create(os,w) return L.new(os,w,{title='Device Manager',header='Component type / address (read-only)',rows=function() local out={}; if not os.hw.devices then return {{label='Component enumeration unavailable'}} end; for _,d in ipairs(os.hw.devices()) do out[#out+1]={label=d.type..'  '..d.address,device=d} end; return out end,actions={{'Details',function(a,r) if r and r.device then os:open('notes',{text='Device\nType: '..r.device.type..'\nAddress: '..r.device.address}) end end},{'Refresh',function(a) a:refresh() end}}}) end
+return M
