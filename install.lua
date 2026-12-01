@@ -5,9 +5,11 @@ local filesystem=require('filesystem')
 local function check(v,e) if not v then error(e or 'Operation failed',0) end; return v end
 local function help()
   print('WindDesk network installer')
+  print('install.lua')
+  print('install.lua --native DISK_ADDRESS')
   print('install.lua OWNER/REPO [REF]')
   print('install.lua OWNER/REPO [REF] --native DISK_ADDRESS')
-  print('REF defaults to main; use a commit SHA for a pinned release.')
+  print('Default: XenonOC/WindDesk @ main; use a commit SHA for a pinned release.')
   print('Native mode requires a separate writable disk without init.lua.')
 end
 local function sum(a,b,s)
@@ -101,8 +103,9 @@ local function move(d,a,b)
   check(d.rename(a,b),'Cannot rename '..a..' to '..b)
 end
 local function main()
-  if not args[1] or args[1]=='--help' then help(); return end
-  local repo=args[1]; local ref='main'; local i=2
+  if args[1]=='--help' then help(); return end
+  local repo='XenonOC/WindDesk'; local ref='main'; local i=1
+  if args[i] and args[i]~='--native' then repo=args[i]; i=i+1 end
   check(repo:match('^[%w_.%-]+/[%w_.%-]+$') and not repo:find('..',1,true),'Use OWNER/REPO')
   if args[i] and args[i]~='--native' then ref=args[i]; i=i+1 end
   check(ref:match('^[%w_.%-]+$') and not ref:find('..',1,true),'Use a simple branch, tag or commit SHA')
